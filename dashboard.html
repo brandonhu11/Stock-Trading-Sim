@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="dashboard-page">
+  <header class="top-bar">
+    <span class="brand">Stock Trading Sim</span>
+    <div class="top-bar-right">
+      <span class="account-email" id="account-email"></span>
+      <button type="button" class="button button-google button-small" id="logout">Log out</button>
+    </div>
+  </header>
+
+  <!-- Stays hidden until we know who is looking at the page. -->
+  <main class="dashboard" id="dashboard" hidden>
+    <h1 id="greeting">Welcome back</h1>
+    <p class="hint" id="notice" role="status" hidden></p>
+
+    <dl class="progress">
+      <div><dt>Rounds played</dt><dd id="rounds-played">0</dd></div>
+      <div><dt>Play money</dt><dd id="cash">$10,000</dd></div>
+    </dl>
+
+    <section class="round-card">
+      <h2>Today's round</h2>
+      <p>The game screen isn't built yet. This button will start a round once it is.</p>
+      <!-- TODO: link this to the game page. -->
+      <button type="button" class="button button-email" disabled>Play today's round (coming soon)</button>
+    </section>
+
+    <!-- TEST ONLY: stands in for the real game so you can see progress being saved. Remove later. -->
+    <div class="test-tools">
+      <button type="button" class="button button-google" id="test-round">Finish a practice round (test)</button>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script>
+    var STARTING_PROGRESS = { roundsPlayed: 0, cash: 10000 };
+
+    var dashboard = document.getElementById("dashboard");
+    var notice = document.getElementById("notice");
+    var logoutButton = document.getElementById("logout");
+    var testRoundButton = document.getElementById("test-round");
+
+    // Guests arrive from the log-in page with "?guest=1" in the address.
+    var isGuest = new URLSearchParams(window.location.search).get("guest") === "1";
+    var currentUser = null;
+    var progress = Object.assign({}, STARTING_PROGRESS);
+
+    function setNotice(message) {
+      notice.textContent = message;
+      notice.hidden = !message;
+    }
+
+    function showProgress() {
+      document.getElementById("rounds-played").textContent = progress.roundsPlayed;
+      document.getElementById("cash").textContent = "$" + progress.cash.toLocaleString("en-US");
+    }
+
+    // ---- Database ------------------------------------------------------
+    async function loadProgress(userId) {
+      var result = await db
+        .from("progress")
+        .select("rounds_played, cash")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (result.error) { throw result.error; }
+      if (!result.data) { return Object.assign({}, STARTING_PROGRESS); } // first visit
+      return { roundsPlayed: result.data.rounds_played, cash: Number(result.data.cash) };
+    }
+
+    async function saveProgress(userId, newProgress) {
+      var result = await db.from("progress").upsert({
+        user_id: userId,
+        rounds_played: newProgress.roundsPlayed,
+        cash: newProgress.cash,
+        updated_at: new Date().toISOString()
+      });
+      if (result.error) { throw result.error; }
+    }
+
+    // ---- Screens -------------------------------------------------------
+    function showGuestDashboard() {
+      document.getElementById("greeting").textContent = "Welcome, guest";
+      document.getElementById("account-email").textContent = "Guest";
+      logoutButton.textContent = "Log in";
+      setNotice("You're playing as a guest, so nothing is saved. Log in to keep your progress.");
+      showProgress();
+      dashboard.hidden = false;
+    }
+
+    async function showDashboard(user) {
+      if (currentUser && currentUser.id === user.id) { return; } // already showing this player
+      currentUser = user;
+      document.getElementById("account-email").textContent = user.email || "";
+      showProgress();
+      dashboard.hidden = false;
+      try {
+        progress = await loadProgress(user.id);
+        showProgress();
+      } catch (error) {
+        setNotice("Could not load your saved progress: " + error.message);
+      }
+    }
+
+    // ---- Actions -------------------------------------------------------
+    logoutButton.addEventListener("click", async function () {
+      if (isGuest || !db) {
+        window.location.replace("index.html");
+        return;
+      }
+      await db.auth.signOut(); // progress stays in the database for next time
+      window.location.replace("index.html");
+    });
+
+    testRoundButton.addEventListener("click", async function () {
+      progress.roundsPlayed += 1;
+      progress.cash += 250;
+      showProgress();
+      if (!currentUser) { return; } // guests are not saved
+      testRoundButton.disabled = true;
+      try {
+        await saveProgress(currentUser.id, progress);
+      } catch (error) {
+        setNotice("Could not save: " + error.message);
+      }
+      testRoundButton.disabled = false;
+    });
+
+    // ---- Start ---------------------------------------------------------
+    if (isGuest) {
+      showGuestDashboard();
+    } else if (!db) {
+      window.location.replace("index.html"); // database not connected yet
+    } else {
+      // Runs on page load and whenever the login changes.
+      // Anyone who is not logged in is sent back to the log-in page.
+      db.auth.onAuthStateChange(function (event, session) {
+        // setTimeout keeps database calls out of this callback, as Supabase advises.
+        setTimeout(function () {
+          if (session && session.user) { showDashboard(session.user); }
+          else { window.location.replace("index.html"); }
+        }, 0);
+      });
+    }
+  </script>
+</body>
+</html>
