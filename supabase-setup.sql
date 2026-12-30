@@ -7,6 +7,7 @@ create table public.progress (
   user_id       uuid primary key references auth.users (id) on delete cascade,
   rounds_played integer        not null default 0,
   cash          numeric(12, 2) not null default 10000,
+  holdings      jsonb          not null default '{}'::jsonb,  -- shares owned, like {"AAPL": 2.5}
   updated_at    timestamptz    not null default now()
 );
 
@@ -28,3 +29,8 @@ create policy "Players can update their own progress"
   on public.progress for update to authenticated
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id);
+
+-- ALREADY RAN THIS FILE BEFORE THE "holdings" COLUMN EXISTED?
+-- Then don't run the whole file again. Run only this one line instead:
+--
+--   alter table public.progress add column if not exists holdings jsonb not null default '{}'::jsonb;

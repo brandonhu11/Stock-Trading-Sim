@@ -11,7 +11,7 @@
 </head>
 <body class="dashboard-page">
   <!-- The spinning 3D shack fills the page behind everything else. -->
-  <iframe class="scene-bg" src="shack.html?embed" title="3D scene of a shack on a floating island"></iframe>
+  <iframe class="scene-bg" src="shack.html?embed" title="3D scene of a run-down shack in a dark forest"></iframe>
 
   <header class="top-bar">
     <span class="brand">Stock Trading Sim</span>
@@ -21,140 +21,251 @@
     </div>
   </header>
 
-  <!-- Stays hidden until we know who is looking at the page. -->
+  <!-- Stays hidden until we know who is playing. -->
   <main class="dashboard" id="dashboard" hidden>
-    <h1 id="greeting">Welcome back</h1>
+    <h1>Your portfolio</h1>
     <p class="hint" id="notice" role="status" hidden></p>
 
-    <dl class="progress">
-      <div><dt>Rounds played</dt><dd id="rounds-played">0</dd></div>
-      <div><dt>Play money</dt><dd id="cash">$10,000</dd></div>
+    <dl class="stats">
+      <div><dt>Cash to trade</dt><dd id="cash"></dd></div>
+      <div><dt>Invested</dt><dd id="invested"></dd></div>
+      <div><dt>Net worth</dt><dd id="net-worth"></dd></div>
+      <div><dt>Total return</dt><dd id="return"></dd></div>
     </dl>
 
-    <section class="round-card">
-      <h2>Today's round</h2>
-      <p>The game screen isn't built yet. This button will start a round once it is.</p>
-      <!-- TODO: link this to the game page. -->
-      <button type="button" class="button button-email" disabled>Play today's round (coming soon)</button>
+    <section class="invest">
+      <div class="panel-head">
+        <h2>Investments</h2>
+        <span class="tag">Placeholder prices</span>
+      </div>
+      <!-- The rows are built by the script from the list in market.js. -->
+      <ul class="assets" id="assets"></ul>
     </section>
 
-    <!-- TEST ONLY: stands in for the real game so you can see progress being saved. Remove later. -->
-    <div class="test-tools">
-      <button type="button" class="button button-google" id="test-round">Finish a practice round (test)</button>
-    </div>
+    <p class="hint">Prices are not real quotes and don't move yet, so total return stays at zero for now.</p>
   </main>
+
+  <!-- The box that opens when you press Buy or Sell. -->
+  <dialog class="trade" id="trade" aria-labelledby="trade-title">
+    <form id="trade-form" novalidate>
+      <h2 id="trade-title"></h2>
+      <p class="hint" id="trade-info"></p>
+      <label for="amount">Amount in dollars</label>
+      <input id="amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00">
+      <div class="chips">
+        <button type="button" data-part="0.25">25%</button>
+        <button type="button" data-part="0.5">50%</button>
+        <button type="button" data-part="1">Max</button>
+      </div>
+      <p class="hint" id="trade-preview"></p>
+      <p class="trade-error" id="trade-error" role="alert" hidden></p>
+      <div class="trade-row">
+        <button type="button" class="button button-google" id="trade-cancel">Cancel</button>
+        <button type="submit" class="button button-email" id="trade-confirm"></button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js"></script>
+  <script src="market.js"></script>
+  <script src="storage.js"></script>
   <script>
-    var STARTING_PROGRESS = { roundsPlayed: 0, cash: 10000 };
+    var game = null;                 // { cash, holdings }
+    var trade = null;                // { asset, buying } while the buy/sell box is open
 
-    var dashboard = document.getElementById("dashboard");
     var notice = document.getElementById("notice");
     var logoutButton = document.getElementById("logout");
-    var testRoundButton = document.getElementById("test-round");
-
-    // Guests arrive from the log-in page with "?guest=1" in the address.
-    var isGuest = new URLSearchParams(window.location.search).get("guest") === "1";
-    var currentUser = null;
-    var progress = Object.assign({}, STARTING_PROGRESS);
+    var dialog = document.getElementById("trade");
+    var amountInput = document.getElementById("amount");
+    var tradeError = document.getElementById("trade-error");
 
     function setNotice(message) {
       notice.textContent = message;
       notice.hidden = !message;
     }
 
-    function showProgress() {
-      document.getElementById("rounds-played").textContent = progress.roundsPlayed;
-      document.getElementById("cash").textContent = "$" + progress.cash.toLocaleString("en-US");
+    function element(tag, className, text) {
+      var node = document.createElement(tag);
+      if (className) { node.className = className; }
+      if (text !== undefined) { node.textContent = text; }
+      return node;
     }
 
-    // ---- Database ------------------------------------------------------
-    async function loadProgress(userId) {
-      var result = await db
-        .from("progress")
-        .select("rounds_played, cash")
-        .eq("user_id", userId)
-        .maybeSingle();
-      if (result.error) { throw result.error; }
-      if (!result.data) { return Object.assign({}, STARTING_PROGRESS); } // first visit
-      return { roundsPlayed: result.data.rounds_played, cash: Number(result.data.cash) };
+    // ---- Drawing the panel ---------------------------------------------
+    function showStats() {
+      var worth = netWorth(game);
+      var gain = worth - STARTING_CASH;
+      var percent = gain / STARTING_CASH * 100;
+      document.getElementById("cash").textContent = money(game.cash);
+      document.getElementById("invested").textContent = money(investedValue(game));
+      document.getElementById("net-worth").textContent = money(worth);
+
+      var returnBox = document.getElementById("return");
+      returnBox.textContent = (gain >= 0 ? "+" : "−") + Math.abs(percent).toFixed(2) + "%";
+      returnBox.className = gain > 0 ? "gain" : gain < 0 ? "loss" : "";
+      returnBox.appendChild(element("small", "", (gain >= 0 ? "+" : "−") + money(Math.abs(gain))));
     }
 
-    async function saveProgress(userId, newProgress) {
-      var result = await db.from("progress").upsert({
-        user_id: userId,
-        rounds_played: newProgress.roundsPlayed,
-        cash: newProgress.cash,
-        updated_at: new Date().toISOString()
+    function showAssets() {
+      var list = document.getElementById("assets");
+      list.textContent = "";
+      ASSETS.forEach(function (asset) {
+        var row = element("li", "asset");
+
+        var name = element("div", "asset-name");
+        var badge = element("span", "badge", asset.ticker.slice(0, 4));
+        badge.style.background = asset.color;
+        badge.setAttribute("aria-hidden", "true");
+        var words = element("span");
+        words.appendChild(element("strong", "", asset.ticker));
+        words.appendChild(element("span", "", asset.name));
+        name.appendChild(badge);
+        name.appendChild(words);
+
+        // Price on top, your stake underneath.
+        var figures = element("div", "figures");
+        var shares = sharesOf(game, asset);
+        figures.appendChild(element("strong", "", money(asset.price)));
+        figures.appendChild(element("small", "", shares > 0 ? "You own " + money(stakeValue(game, asset)) : "None owned"));
+
+        var actions = element("div", "actions");
+        var buy = element("button", "button button-email button-small", "Buy");
+        buy.type = "button";
+        buy.setAttribute("aria-label", "Buy " + asset.name);
+        buy.addEventListener("click", function () { openTrade(asset, true); });
+        var sell = element("button", "button button-google button-small", "Sell");
+        sell.type = "button";
+        sell.setAttribute("aria-label", "Sell " + asset.name);
+        sell.disabled = shares <= 0;
+        sell.addEventListener("click", function () { openTrade(asset, false); });
+        actions.appendChild(buy);
+        actions.appendChild(sell);
+
+        row.appendChild(name);
+        row.appendChild(figures);
+        row.appendChild(actions);
+        list.appendChild(row);
       });
-      if (result.error) { throw result.error; }
     }
 
-    // ---- Screens -------------------------------------------------------
-    function showGuestDashboard() {
-      document.getElementById("greeting").textContent = "Welcome, guest";
-      document.getElementById("account-email").textContent = "Guest";
-      logoutButton.textContent = "Log in";
-      setNotice("You're playing as a guest, so nothing is saved. Log in to keep your progress.");
-      showProgress();
-      dashboard.hidden = false;
+    function show() {
+      showStats();
+      showAssets();
     }
 
-    async function showDashboard(user) {
-      if (currentUser && currentUser.id === user.id) { return; } // already showing this player
-      currentUser = user;
-      document.getElementById("account-email").textContent = user.email || "";
-      showProgress();
-      dashboard.hidden = false;
-      try {
-        progress = await loadProgress(user.id);
-        showProgress();
-      } catch (error) {
-        setNotice("Could not load your saved progress: " + error.message);
+    // ---- Buying and selling --------------------------------------------
+    // The most you can spend (when buying) or take out (when selling).
+    function tradeLimit() {
+      return trade.buying ? game.cash : stakeValue(game, trade.asset);
+    }
+
+    function showPreview() {
+      var amount = Number(amountInput.value);
+      document.getElementById("trade-preview").textContent = amount > 0
+        ? "That is " + (amount / trade.asset.price).toFixed(4) + " shares at " + money(trade.asset.price) + " each."
+        : "";
+    }
+
+    function openTrade(asset, buying) {
+      trade = { asset: asset, buying: buying };
+      var verb = buying ? "Buy" : "Sell";
+      document.getElementById("trade-title").textContent = verb + " " + asset.name + " (" + asset.ticker + ")";
+      document.getElementById("trade-info").textContent = buying
+        ? "You have " + money(game.cash) + " in cash to spend."
+        : "You own " + sharesOf(game, asset).toFixed(4) + " shares, worth " + money(stakeValue(game, asset)) + ".";
+      document.getElementById("trade-confirm").textContent = verb;
+      amountInput.value = "";
+      tradeError.hidden = true;
+      showPreview();
+      dialog.showModal();
+      amountInput.focus();
+    }
+
+    amountInput.addEventListener("input", function () {
+      tradeError.hidden = true;
+      showPreview();
+    });
+
+    document.querySelectorAll(".chips button").forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        var amount = Math.floor(tradeLimit() * Number(chip.dataset.part) * 100) / 100;
+        amountInput.value = amount.toFixed(2);
+        tradeError.hidden = true;
+        showPreview();
+      });
+    });
+
+    document.getElementById("trade-cancel").addEventListener("click", function () { dialog.close(); });
+
+    document.getElementById("trade-form").addEventListener("submit", async function (event) {
+      event.preventDefault();
+      var amount = Math.round(Number(amountInput.value) * 100) / 100;
+      var limit = tradeLimit();
+      var problem = "";
+      if (!(amount > 0)) { problem = "Enter an amount above zero."; }
+      else if (amount > limit + 0.001) {
+        problem = trade.buying
+          ? "You only have " + money(game.cash) + " in cash."
+          : "Your stake is only worth " + money(limit) + ".";
       }
-    }
-
-    // ---- Actions -------------------------------------------------------
-    logoutButton.addEventListener("click", async function () {
-      if (isGuest || !db) {
-        window.location.replace("index.html");
+      if (problem) {
+        tradeError.textContent = problem;
+        tradeError.hidden = false;
         return;
       }
-      await db.auth.signOut(); // progress stays in the database for next time
-      window.location.replace("index.html");
+
+      var ticker = trade.asset.ticker;
+      var shares = sharesOf(game, trade.asset);
+      if (trade.buying) {
+        game.cash -= amount;
+        shares += amount / trade.asset.price;
+      } else if (amount >= limit - 0.005) {
+        game.cash += limit;                 // selling everything: clear the stake exactly
+        shares = 0;
+      } else {
+        game.cash += amount;
+        shares -= amount / trade.asset.price;
+      }
+      game.cash = Math.round(game.cash * 100) / 100;
+      if (shares > 0.000001) { game.holdings[ticker] = Math.round(shares * 1000000) / 1000000; }
+      else { delete game.holdings[ticker]; }
+
+      dialog.close();
+      show();
+      try {
+        await saveGame(game);
+      } catch (error) {
+        setNotice("Your trade shows here, but it could not be saved: " + error.message);
+      }
     });
 
-    testRoundButton.addEventListener("click", async function () {
-      progress.roundsPlayed += 1;
-      progress.cash += 250;
-      showProgress();
-      if (!currentUser) { return; } // guests are not saved
-      testRoundButton.disabled = true;
-      try {
-        await saveProgress(currentUser.id, progress);
-      } catch (error) {
-        setNotice("Could not save: " + error.message);
-      }
-      testRoundButton.disabled = false;
-    });
+    logoutButton.addEventListener("click", leave);
 
     // ---- Start ---------------------------------------------------------
-    if (isGuest) {
-      showGuestDashboard();
-    } else if (!db) {
-      window.location.replace("index.html"); // database not connected yet
-    } else {
-      // Runs on page load and whenever the login changes.
-      // Anyone who is not logged in is sent back to the log-in page.
-      db.auth.onAuthStateChange(function (event, session) {
-        // setTimeout keeps database calls out of this callback, as Supabase advises.
-        setTimeout(function () {
-          if (session && session.user) { showDashboard(session.user); }
-          else { window.location.replace("index.html"); }
-        }, 0);
-      });
+    async function start() {
+      var player = await findPlayer();
+      if (player === "none") {
+        window.location.replace("index.html"); // not logged in, or database not connected yet
+        return;
+      }
+      if (player === "guest") {
+        document.getElementById("account-email").textContent = "Guest";
+        logoutButton.textContent = "Log in";
+        setNotice("You're playing as a guest, so your game is lost when you close this tab. Log in to keep it.");
+      } else {
+        document.getElementById("account-email").textContent = currentUser.email || "";
+      }
+      try {
+        game = await loadGame();
+      } catch (error) {
+        game = freshGame();
+        setNotice("Could not load your saved game, so this is a fresh one: " + error.message);
+      }
+      show();
+      document.getElementById("dashboard").hidden = false;
     }
+    start();
   </script>
 </body>
 </html>

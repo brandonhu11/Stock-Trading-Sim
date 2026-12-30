@@ -507,7 +507,7 @@ function resize() {
   if (embed) {
     // Slide the picture out from under the dashboard panel:
     // to the right on wide screens, upward on narrow ones.
-    if (w >= 900) camera.setViewOffset(w, h, -Math.min(230, w * 0.17), 0, w, h);
+    if (w >= 900) camera.setViewOffset(w, h, -Math.min(260, w * 0.19), 0, w, h);
     else camera.setViewOffset(w, h, 0, h * 0.2, w, h);
   }
   camera.updateProjectionMatrix();
