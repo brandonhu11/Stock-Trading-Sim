@@ -149,13 +149,48 @@
       height: 1px;
       background: var(--line);
     }
+    [hidden] { display: none !important; }
+
+    .account-email {
+      margin: 0;
+      text-align: center;
+      font-size: 15px;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+
+    .progress {
+      margin: 0;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .progress div {
+      padding: 14px 16px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--page);
+    }
+
+    .progress dt {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .progress dd {
+      margin: 4px 0 0;
+      font-family: "Space Grotesk", sans-serif;
+      font-size: 24px;
+      font-weight: 700;
+    }
   </style>
 </head>
 <body>
-  <main class="login-card">
+  <main class="login-card" id="login-view">
     <h1>Log in to play</h1>
 
-    <!-- TODO: on submit, send a log-in link to the email address. -->
+    <!-- Sends a log-in link to the email address (see the script at the bottom). -->
     <form class="email-form" id="email-login">
       <label for="email">Email</label>
       <input id="email" name="email" type="email" placeholder="you@example.com" autocomplete="email" required>
@@ -165,18 +200,177 @@
 
     <div class="divider">or</div>
 
-    <!-- TODO: connect this button to Google sign-in. -->
+    <!-- Works once the Google provider is switched on in Supabase. -->
     <button type="button" class="button button-google" id="google-login">Continue with Google</button>
 
     <!-- TODO: point this link at the game screen once it exists. -->
     <a class="guest-link" href="#" id="guest-login">Play as a guest</a>
+
+    <p class="hint" id="status" role="status" hidden></p>
   </main>
 
+  <!-- Shown instead of the log-in card once someone has logged in. -->
+  <main class="login-card" id="account-view" hidden>
+    <h1>Welcome back</h1>
+    <p class="account-email" id="account-email"></p>
+
+    <dl class="progress">
+      <div><dt>Rounds played</dt><dd id="rounds-played">0</dd></div>
+      <div><dt>Play money</dt><dd id="cash">$10,000</dd></div>
+    </dl>
+
+    <!-- TEST ONLY: stands in for the real game so you can see progress being saved to the database. Remove later. -->
+    <button type="button" class="button button-email" id="test-round">Finish a practice round (test)</button>
+
+    <button type="button" class="button button-google" id="logout">Log out</button>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
-    // Stops the form from reloading the page until the real log-in is built.
-    document.getElementById("email-login").addEventListener("submit", function (event) {
+    // ---- Settings ------------------------------------------------------
+    // Paste the two values from your Supabase project here.
+    // The publishable key is designed to be public, so it is fine to commit.
+    // NEVER paste a secret key (starts with sb_secret_) into this file.
+    var SUPABASE_URL = "PASTE_YOUR_PROJECT_URL_HERE";
+    var SUPABASE_KEY = "PASTE_YOUR_PUBLISHABLE_KEY_HERE";
+
+    var STARTING_PROGRESS = { roundsPlayed: 0, cash: 10000 };
+
+    // ---- Page elements -------------------------------------------------
+    var loginView = document.getElementById("login-view");
+    var accountView = document.getElementById("account-view");
+    var statusLine = document.getElementById("status");
+    var emailForm = document.getElementById("email-login");
+    var emailInput = document.getElementById("email");
+    var testRoundButton = document.getElementById("test-round");
+
+    function setStatus(message) {
+      statusLine.textContent = message;
+      statusLine.hidden = !message;
+    }
+
+    // ---- Database connection -------------------------------------------
+    var isConfigured =
+      SUPABASE_URL.indexOf("https://") === 0 &&
+      SUPABASE_KEY.indexOf("PASTE_") !== 0 &&
+      Boolean(window.supabase);
+    var db = isConfigured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+
+    // Where Supabase sends people back to after they log in: this same page.
+    var thisPage = window.location.origin + window.location.pathname;
+
+    async function loadProgress(userId) {
+      var result = await db
+        .from("progress")
+        .select("rounds_played, cash")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (result.error) { throw result.error; }
+      if (!result.data) { return Object.assign({}, STARTING_PROGRESS); } // first visit
+      return { roundsPlayed: result.data.rounds_played, cash: Number(result.data.cash) };
+    }
+
+    async function saveProgress(userId, progress) {
+      var result = await db.from("progress").upsert({
+        user_id: userId,
+        rounds_played: progress.roundsPlayed,
+        cash: progress.cash,
+        updated_at: new Date().toISOString()
+      });
+      if (result.error) { throw result.error; }
+    }
+
+    // ---- Screens -------------------------------------------------------
+    var currentUser = null;
+    var progress = null;
+
+    function showProgress() {
+      document.getElementById("rounds-played").textContent = progress.roundsPlayed;
+      document.getElementById("cash").textContent = "$" + progress.cash.toLocaleString("en-US");
+    }
+
+    async function showAccount(user) {
+      if (currentUser && currentUser.id === user.id) { return; } // already showing this player
+      currentUser = user;
+      progress = Object.assign({}, STARTING_PROGRESS);
+      document.getElementById("account-email").textContent = user.email || "";
+      showProgress();
+      loginView.hidden = true;
+      accountView.hidden = false;
+      try {
+        progress = await loadProgress(user.id);
+        showProgress();
+      } catch (error) {
+        document.getElementById("account-email").textContent =
+          (user.email || "") + " (could not load saved progress: " + error.message + ")";
+      }
+    }
+
+    function showLogin() {
+      currentUser = null;
+      progress = null;
+      accountView.hidden = true;
+      loginView.hidden = false;
+    }
+
+    // ---- Actions -------------------------------------------------------
+    emailForm.addEventListener("submit", async function (event) {
       event.preventDefault();
+      var email = emailInput.value.trim().toLowerCase();
+      if (!email || !db) { return; }
+      setStatus("Sending your log-in link...");
+      var result = await db.auth.signInWithOtp({
+        email: email,
+        options: { emailRedirectTo: thisPage }
+      });
+      setStatus(result.error
+        ? "Could not send the link: " + result.error.message
+        : "Check your email. We sent a log-in link to " + email + ".");
     });
+
+    document.getElementById("google-login").addEventListener("click", async function () {
+      if (!db) { return; }
+      var result = await db.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: thisPage }
+      });
+      if (result.error) { setStatus("Google log-in failed: " + result.error.message); }
+    });
+
+    document.getElementById("logout").addEventListener("click", async function () {
+      await db.auth.signOut(); // progress stays in the database for next time
+      emailInput.value = "";
+      setStatus("");
+    });
+
+    testRoundButton.addEventListener("click", async function () {
+      testRoundButton.disabled = true;
+      progress.roundsPlayed += 1;
+      progress.cash += 250;
+      showProgress();
+      try {
+        await saveProgress(currentUser.id, progress);
+      } catch (error) {
+        document.getElementById("account-email").textContent =
+          (currentUser.email || "") + " (could not save: " + error.message + ")";
+      }
+      testRoundButton.disabled = false;
+    });
+
+    // ---- Start ---------------------------------------------------------
+    if (!db) {
+      showLogin();
+      setStatus("Database not connected yet. Add your Supabase URL and publishable key near the bottom of index.html.");
+    } else {
+      // Runs on page load and whenever someone logs in or out.
+      // Supabase remembers the login in the browser, so returning players skip the log-in card.
+      db.auth.onAuthStateChange(function (event, session) {
+        // setTimeout keeps database calls out of this callback, as Supabase advises.
+        setTimeout(function () {
+          if (session && session.user) { showAccount(session.user); } else { showLogin(); }
+        }, 0);
+      });
+    }
   </script>
 </body>
 </html>
