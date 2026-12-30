@@ -25,6 +25,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellips
 .hud button{pointer-events:auto;min-height:44px;padding:0 16px;border-radius:12px;background:var(--panel);border:1px solid var(--line);color:var(--ink);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .hud button:hover{background:rgba(40,56,96,.85)}
 .hud button:focus-visible{outline:3px solid #ffd98a;outline-offset:2px}
+.embed .hud{justify-content:flex-end}
+.embed .hud p{display:none}
 #fail[hidden]{display:none}
 #fail{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font-size:16px}
 </style>
@@ -43,6 +45,10 @@ html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellips
 <script type="module">
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+// "shack.html?embed" is how the dashboard loads this scene as its background.
+const embed = new URLSearchParams(window.location.search).has("embed");
+document.body.classList.toggle("embed", embed);
 
 const canvas = document.getElementById("scene");
 let renderer;
@@ -396,17 +402,23 @@ controls.enablePan = false;
 controls.enableDamping = true;
 controls.minDistance = 18; controls.maxDistance = 110;
 controls.minPolarAngle = 0.35; controls.maxPolarAngle = 1.42;
-controls.autoRotateSpeed = 0.5;
+controls.autoRotateSpeed = embed ? 0.9 : 0.5;
 
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
+  if (embed) {
+    // Slide the picture out from under the dashboard panel:
+    // to the right on wide screens, upward on narrow ones.
+    if (w >= 900) camera.setViewOffset(w, h, -Math.min(230, w * 0.17), 0, w, h);
+    else camera.setViewOffset(w, h, 0, h * 0.2, w, h);
+  }
   camera.updateProjectionMatrix();
 }
 resize();
 const fit = Math.max(1, 1.25 / camera.aspect);            // pull back on tall, narrow screens
-camera.position.set(0.5, 0.4, 0.78).normalize().multiplyScalar(42 * fit).add(controls.target);
+camera.position.set(0.5, 0.4, 0.78).normalize().multiplyScalar((embed ? 50 : 42) * fit).add(controls.target);
 window.addEventListener("resize", resize);
 
 // ---------- motion ----------
