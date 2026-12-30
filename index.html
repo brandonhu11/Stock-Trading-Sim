@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --page: #0E1116;
+      --card: #171B22;
+      --line: #262C36;
+      --text: #E6E9EE;
+      --muted: #9AA3B2;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--page);
+      color: var(--text);
+      font-family: Inter, system-ui, sans-serif;
+    }
+
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      padding: 36px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+    }
+
+    .login-card h1 {
+      margin: 0 0 4px;
+      text-align: center;
+      font-family: "Space Grotesk", sans-serif;
+      font-size: 28px;
+      font-weight: 700;
+    }
+
+    .button {
+      min-height: 52px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 12px;
+      border: 1px solid transparent;
+      font: inherit;
+      font-size: 16px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+
+    .button:focus-visible {
+      outline: 3px solid #5B9DFF;
+      outline-offset: 2px;
+    }
+
+    .button-google {
+      background: #FFFFFF;
+      color: #111827;
+    }
+
+    .button-google:hover { background: #E9ECF1; }
+
+    .button-guest {
+      background: transparent;
+      border-color: #3A4352;
+      color: var(--text);
+    }
+
+    .button-guest:hover { background: #1F252E; }
+
+    .divider {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .divider::before,
+    .divider::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--line);
+    }
+  </style>
+</head>
+<body>
+  <main class="login-card">
+    <h1>Log in to play</h1>
+
+    <!-- TODO: connect this button to Google sign-in. -->
+    <button type="button" class="button button-google" id="google-login">Continue with Google</button>
+
+    <div class="divider">or</div>
+
+    <!-- TODO: point this link at the game screen once it exists. -->
+    <a class="button button-guest" href="#" id="guest-login">Play as a guest</a>
+  </main>
+</body>
+</html>
