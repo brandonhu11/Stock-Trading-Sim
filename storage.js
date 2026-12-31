@@ -24,7 +24,11 @@ async function loadGame() {
     // A guest's game lasts only until the browser tab is closed.
     try {
       var saved = sessionStorage.getItem(GUEST_KEY);
-      if (saved) { return Object.assign(freshGame(), JSON.parse(saved)); }
+      if (saved) {
+        var guestGame = Object.assign(freshGame(), JSON.parse(saved));
+        guestGame.holdings = tidyHoldings(guestGame.holdings);
+        return guestGame;
+      }
     } catch (error) { /* start fresh */ }
     return freshGame();
   }
@@ -35,7 +39,7 @@ async function loadGame() {
     .maybeSingle();
   if (result.error) { throw result.error; }
   if (!result.data) { return freshGame(); } // first visit
-  return { cash: Number(result.data.cash), holdings: result.data.holdings || {} };
+  return { cash: Number(result.data.cash), holdings: tidyHoldings(result.data.holdings) };
 }
 
 async function saveGame(game) {

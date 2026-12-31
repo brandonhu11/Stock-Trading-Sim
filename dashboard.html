@@ -33,16 +33,27 @@
       <div><dt>Total return</dt><dd id="return"></dd></div>
     </dl>
 
-    <section class="invest">
+    <!-- What you own. Hidden until you buy something. -->
+    <section class="invest" id="owned-section" hidden>
       <div class="panel-head">
-        <h2>Investments</h2>
-        <span class="tag">Placeholder prices</span>
+        <h2>Your investments</h2>
       </div>
-      <!-- The rows are built by the script from the list in market.js. -->
-      <ul class="assets" id="assets"></ul>
+      <ul class="assets" id="owned"></ul>
     </section>
 
-    <p class="hint">Prices are not real quotes and don't move yet, so total return stays at zero for now.</p>
+    <section class="invest">
+      <div class="panel-head">
+        <h2>Find investments</h2>
+        <span class="tag" id="price-tag"></span>
+      </div>
+      <label class="visually-hidden" for="search">Search stocks and funds</label>
+      <input class="search" id="search" type="search" placeholder="Search, like SPY or Apple" autocomplete="off" spellcheck="false">
+      <p class="hint" id="search-status" role="status" hidden></p>
+      <!-- Popular picks at first, then whatever the search finds. -->
+      <ul class="assets" id="results"></ul>
+    </section>
+
+    <p class="hint" id="data-note"></p>
   </main>
 
   <!-- The box that opens when you press Buy or Sell. -->
@@ -72,17 +83,24 @@
   <script src="storage.js"></script>
   <script>
     var game = null;                 // { cash, holdings }
-    var trade = null;                // { asset, buying } while the buy/sell box is open
+    var trade = null;                // { ticker, name, price, buying } while the buy/sell box is open
+    var found = STARTERS;            // the rows under "Find investments"
 
     var notice = document.getElementById("notice");
     var logoutButton = document.getElementById("logout");
     var dialog = document.getElementById("trade");
     var amountInput = document.getElementById("amount");
     var tradeError = document.getElementById("trade-error");
+    var searchInput = document.getElementById("search");
+    var searchStatus = document.getElementById("search-status");
 
     function setNotice(message) {
       notice.textContent = message;
       notice.hidden = !message;
+    }
+    function setSearchStatus(message) {
+      searchStatus.textContent = message;
+      searchStatus.hidden = !message;
     }
 
     function element(tag, className, text) {
@@ -103,77 +121,145 @@
 
       var returnBox = document.getElementById("return");
       returnBox.textContent = (gain >= 0 ? "+" : "−") + Math.abs(percent).toFixed(2) + "%";
-      returnBox.className = gain > 0 ? "gain" : gain < 0 ? "loss" : "";
+      returnBox.className = gain > 0.004 ? "gain" : gain < -0.004 ? "loss" : "";
       returnBox.appendChild(element("small", "", (gain >= 0 ? "+" : "−") + money(Math.abs(gain))));
     }
 
-    function showAssets() {
-      var list = document.getElementById("assets");
-      list.textContent = "";
-      ASSETS.forEach(function (asset) {
-        var row = element("li", "asset");
+    // One row: name, price and stake, buttons. "canSell" adds a Sell button.
+    function makeRow(item, canSell) {
+      var row = element("li", "asset");
 
-        var name = element("div", "asset-name");
-        var badge = element("span", "badge", asset.ticker.slice(0, 4));
-        badge.style.background = asset.color;
-        badge.setAttribute("aria-hidden", "true");
-        var words = element("span");
-        words.appendChild(element("strong", "", asset.ticker));
-        words.appendChild(element("span", "", asset.name));
-        name.appendChild(badge);
-        name.appendChild(words);
+      var name = element("div", "asset-name");
+      var badge = element("span", "badge", item.ticker.slice(0, 5));
+      badge.style.background = tickerColor(item.ticker);
+      badge.setAttribute("aria-hidden", "true");
+      var words = element("span");
+      words.appendChild(element("strong", "", item.ticker));
+      words.appendChild(element("span", "", item.name));
+      name.appendChild(badge);
+      name.appendChild(words);
 
-        // Price on top, your stake underneath.
-        var figures = element("div", "figures");
-        var shares = sharesOf(game, asset);
-        figures.appendChild(element("strong", "", money(asset.price)));
-        figures.appendChild(element("small", "", shares > 0 ? "You own " + money(stakeValue(game, asset)) : "None owned"));
+      // Price on top, your stake underneath.
+      var figures = element("div", "figures");
+      var priceText = element("strong", "", "…");
+      var stakeText = element("small", "", "");
+      figures.appendChild(priceText);
+      figures.appendChild(stakeText);
+      function fill(price) {
+        priceText.textContent = price ? money(price) : "No price";
+        var shares = sharesOf(game, item.ticker);
+        stakeText.textContent = shares > 0 ? "You own " + money(shares * (price || 0)) : "None owned";
+      }
+      var known = knownPrice(item.ticker, game);
+      if (known) { fill(known); }
+      getPrice(item.ticker).then(function (price) {
+        fill(price || known);
+        if (price && sharesOf(game, item.ticker) > 0) { showStats(); }   // a fresher price changes net worth
+      }).catch(function (error) {
+        fill(known);
+        setSearchStatus(error.message);
+      });
 
-        var actions = element("div", "actions");
-        var buy = element("button", "button button-email button-small", "Buy");
-        buy.type = "button";
-        buy.setAttribute("aria-label", "Buy " + asset.name);
-        buy.addEventListener("click", function () { openTrade(asset, true); });
+      var actions = element("div", "actions");
+      var buy = element("button", "button button-email button-small", "Buy");
+      buy.type = "button";
+      buy.setAttribute("aria-label", "Buy " + item.name);
+      buy.addEventListener("click", function () { openTrade(item, true); });
+      actions.appendChild(buy);
+      if (canSell) {
         var sell = element("button", "button button-google button-small", "Sell");
         sell.type = "button";
-        sell.setAttribute("aria-label", "Sell " + asset.name);
-        sell.disabled = shares <= 0;
-        sell.addEventListener("click", function () { openTrade(asset, false); });
-        actions.appendChild(buy);
+        sell.setAttribute("aria-label", "Sell " + item.name);
+        sell.addEventListener("click", function () { openTrade(item, false); });
         actions.appendChild(sell);
+      }
 
-        row.appendChild(name);
-        row.appendChild(figures);
-        row.appendChild(actions);
-        list.appendChild(row);
+      row.appendChild(name);
+      row.appendChild(figures);
+      row.appendChild(actions);
+      return row;
+    }
+
+    function showOwned() {
+      var list = document.getElementById("owned");
+      var tickers = Object.keys(game.holdings).sort();
+      list.textContent = "";
+      tickers.forEach(function (ticker) {
+        list.appendChild(makeRow({ ticker: ticker, name: game.holdings[ticker].name }, true));
       });
+      document.getElementById("owned-section").hidden = tickers.length === 0;
+    }
+
+    function showFound() {
+      var list = document.getElementById("results");
+      list.textContent = "";
+      found.forEach(function (item) { list.appendChild(makeRow(item, false)); });
     }
 
     function show() {
       showStats();
-      showAssets();
+      showOwned();
+      showFound();
     }
+
+    // ---- Search --------------------------------------------------------
+    var searchTimer = null;
+    var searchCount = 0;
+    searchInput.addEventListener("input", function () {
+      clearTimeout(searchTimer);
+      var words = searchInput.value;
+      if (!words.trim()) {                       // empty box: back to the popular picks
+        searchCount += 1;
+        found = STARTERS;
+        setSearchStatus("");
+        showFound();
+        return;
+      }
+      // Wait until typing pauses, so each keystroke isn't its own lookup.
+      searchTimer = setTimeout(async function () {
+        var mine = ++searchCount;
+        setSearchStatus("Searching…");
+        try {
+          var matches = await searchMarket(words);
+          if (mine !== searchCount) { return; }  // a newer search has started
+          found = matches;
+          setSearchStatus(matches.length ? "" : hasLiveData
+            ? "Nothing matches \"" + words.trim() + "\"."
+            : "Nothing in the starter list matches. Add a Finnhub key in config.js to search every stock.");
+          showFound();
+        } catch (error) {
+          if (mine === searchCount) { setSearchStatus(error.message); }
+        }
+      }, 350);
+    });
 
     // ---- Buying and selling --------------------------------------------
     // The most you can spend (when buying) or take out (when selling).
     function tradeLimit() {
-      return trade.buying ? game.cash : stakeValue(game, trade.asset);
+      return trade.buying ? game.cash : sharesOf(game, trade.ticker) * trade.price;
     }
 
     function showPreview() {
       var amount = Number(amountInput.value);
       document.getElementById("trade-preview").textContent = amount > 0
-        ? "That is " + (amount / trade.asset.price).toFixed(4) + " shares at " + money(trade.asset.price) + " each."
+        ? "That is " + (amount / trade.price).toFixed(4) + " shares at " + money(trade.price) + " each."
         : "";
     }
 
-    function openTrade(asset, buying) {
-      trade = { asset: asset, buying: buying };
+    async function openTrade(item, buying) {
+      var price = null;
+      try { price = await getPrice(item.ticker); } catch (error) { setSearchStatus(error.message); }
+      price = price || knownPrice(item.ticker, game);
+      if (!price) {
+        setSearchStatus("There is no price for " + item.ticker + " right now, so it can't be traded.");
+        return;
+      }
+      trade = { ticker: item.ticker, name: item.name, price: price, buying: buying };
       var verb = buying ? "Buy" : "Sell";
-      document.getElementById("trade-title").textContent = verb + " " + asset.name + " (" + asset.ticker + ")";
+      document.getElementById("trade-title").textContent = verb + " " + item.name + " (" + item.ticker + ")";
       document.getElementById("trade-info").textContent = buying
         ? "You have " + money(game.cash) + " in cash to spend."
-        : "You own " + sharesOf(game, asset).toFixed(4) + " shares, worth " + money(stakeValue(game, asset)) + ".";
+        : "You own " + sharesOf(game, item.ticker).toFixed(4) + " shares, worth " + money(tradeLimit()) + ".";
       document.getElementById("trade-confirm").textContent = verb;
       amountInput.value = "";
       tradeError.hidden = true;
@@ -215,21 +301,23 @@
         return;
       }
 
-      var ticker = trade.asset.ticker;
-      var shares = sharesOf(game, trade.asset);
+      var shares = sharesOf(game, trade.ticker);
       if (trade.buying) {
         game.cash -= amount;
-        shares += amount / trade.asset.price;
+        shares += amount / trade.price;
       } else if (amount >= limit - 0.005) {
         game.cash += limit;                 // selling everything: clear the stake exactly
         shares = 0;
       } else {
         game.cash += amount;
-        shares -= amount / trade.asset.price;
+        shares -= amount / trade.price;
       }
       game.cash = Math.round(game.cash * 100) / 100;
-      if (shares > 0.000001) { game.holdings[ticker] = Math.round(shares * 1000000) / 1000000; }
-      else { delete game.holdings[ticker]; }
+      if (shares > 0.000001) {
+        game.holdings[trade.ticker] = { shares: Math.round(shares * 1000000) / 1000000, name: trade.name, lastPrice: trade.price };
+      } else {
+        delete game.holdings[trade.ticker];
+      }
 
       dialog.close();
       show();
@@ -256,6 +344,10 @@
       } else {
         document.getElementById("account-email").textContent = currentUser.email || "";
       }
+      document.getElementById("price-tag").textContent = hasLiveData ? "Live prices" : "Placeholder prices";
+      document.getElementById("data-note").textContent = hasLiveData
+        ? "Prices come from Finnhub and can lag the real market a little."
+        : "These are placeholder prices for a short starter list. Add a Finnhub key in config.js to search every stock with real prices.";
       try {
         game = await loadGame();
       } catch (error) {
