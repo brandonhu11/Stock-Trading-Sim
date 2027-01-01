@@ -19,6 +19,8 @@
       <span class="account-email" id="account-email"></span>
       <button type="button" class="button button-google button-small" id="logout">Log out</button>
     </div>
+    <!-- Hangs just below the hidden bar. Pressing it slides the bar down or back up. -->
+    <button type="button" class="bar-handle" id="bar-handle" aria-label="Show or hide the top bar" aria-expanded="false"></button>
   </header>
 
   <!-- Stays hidden until we know who is playing. -->
@@ -329,6 +331,24 @@
     });
 
     logoutButton.addEventListener("click", leave);
+
+    // ---- The hidden top bar ---------------------------------------------
+    // Hovering the top edge is handled by styles.css. This adds the handle,
+    // so the bar also works on touch screens.
+    var topBar = document.querySelector(".top-bar");
+    var barHandle = document.getElementById("bar-handle");
+    function setBarOpen(open) {
+      topBar.classList.toggle("open", open);
+      barHandle.setAttribute("aria-expanded", String(open));
+    }
+    barHandle.addEventListener("click", function () { setBarOpen(!topBar.classList.contains("open")); });
+    document.addEventListener("click", function (event) {
+      if (!topBar.contains(event.target)) { setBarOpen(false); }   // pressing anywhere else puts it away
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") { setBarOpen(false); }
+    });
+    window.addEventListener("blur", function () { setBarOpen(false); });   // pressing the 3D scene counts as elsewhere
 
     // ---- Start ---------------------------------------------------------
     async function start() {

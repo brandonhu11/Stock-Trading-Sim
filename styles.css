@@ -163,11 +163,19 @@ body.dashboard-page {
   z-index: 0;
 }
 
+/* The top bar hides above the screen. It slides down over the page when the
+   mouse reaches the top edge, when its handle is pressed, or when a keyboard
+   user tabs into it. Nothing else on the page moves. */
 .top-bar {
-  position: relative;
-  z-index: 1;
-  background: rgba(14, 17, 22, 0.72);
-  backdrop-filter: blur(10px);
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  transform: translateY(-100%);
+  transition: transform 0.25s ease;
+  background: rgba(14, 17, 22, 0.55);   /* see-through: the last number is how solid it is, from 0 to 1 */
+  backdrop-filter: blur(8px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -175,6 +183,60 @@ body.dashboard-page {
   gap: 12px;
   padding: 16px 32px;
   border-bottom: 1px solid var(--line);
+}
+
+.top-bar:hover,
+.top-bar:has(:focus-visible),   /* a keyboard user has tabbed into it */
+.top-bar.open {
+  transform: none;
+}
+
+/* An invisible strip along the top edge of the screen. Because it belongs to
+   the bar, hovering over it counts as hovering over the bar. */
+.top-bar::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: 16px;
+}
+
+/* A small handle that hangs below the hidden bar, for touch screens and keyboards. */
+.bar-handle {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  z-index: 1;
+  width: 64px;
+  height: 22px;
+  margin-left: -32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.bar-handle::before {
+  content: "";
+  display: block;
+  width: 40px;
+  height: 4px;
+  margin: 6px auto 0;
+  border-radius: 999px;
+  background: rgba(230, 233, 238, 0.45);
+}
+
+.bar-handle:hover::before { background: rgba(230, 233, 238, 0.8); }
+
+.bar-handle:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-bar { transition: none; }
 }
 
 .brand {
@@ -203,7 +265,7 @@ body.dashboard-page {
   position: relative;
   z-index: 1;
   max-width: 440px;
-  max-height: calc(100vh - 126px);   /* scrolls inside itself if the list is long */
+  max-height: calc(100vh - 48px);    /* scrolls inside itself if the list is long */
   overflow-y: auto;
   box-sizing: border-box;
   margin: 24px 0 24px 32px;
